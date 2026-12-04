@@ -189,3 +189,40 @@ def test_the_spike_paragraph_follows_the_data_not_a_hardcoded_month(tmp_path):
     text = findings(run_all(build_db(tmp_path)))
     assert "2025-06 cohort, which started during the cancellation spike" in text
     assert "2025-08 cohort" not in text
+
+
+def _reports_for(orders, tmp_path):
+    """Build the report set from a modified orders table and the committed sellers/buyers."""
+    from src.analyze import build_db, run_all
+
+    for name in ("sellers", "buyers"):
+        pd.read_csv(DATA / f"{name}.csv").to_csv(tmp_path / f"{name}.csv", index=False)
+    orders.to_csv(tmp_path / "orders.csv", index=False)
+    return run_all(build_db(tmp_path))
+
+
+def test_findings_survives_a_dataset_where_no_seller_qualifies(tmp_path):
+    """A short date range leaves nobody above the 30-delivery bar. findings() used to die on
+    IndexError at s.iloc[0] rather than say there was nothing to report."""
+    from src.analyze import findings
+
+    orders = pd.read_csv(DATA / "orders.csv")
+    r = _reports_for(orders[orders.order_date < "2025-06-01"], tmp_path)
+    assert len(r["seller_on_time"]) == 0
+
+    text = findings(r)
+    assert "No seller has enough deliveries to judge" in text
+    assert "## 3." in text and "## 5." in text  # the rest of the report still builds
+
+
+def test_findings_handles_exactly_one_qualifying_seller(tmp_path):
+    """With one seller there is no field to rank it against, so the comparison is dropped."""
+    from src.analyze import findings
+
+    orders = pd.read_csv(DATA / "orders.csv")
+    r = _reports_for(orders[orders.seller_id == 7], tmp_path)
+    assert len(r["seller_on_time"]) == 1
+
+    text = findings(r)
+    assert "no field to rank it against" in text
+    assert "too close to call" not in text.split("## 3.")[0]

@@ -199,16 +199,62 @@ def spike_text(spike_cohort, prior_cohort, spike_ret, prior_ret):
     return f"{opening} That is below average, {verdict}. {tail}"
 
 
+def seller_text(on_time, flags, target):
+    """Finding 2's heading and body, for however many sellers cleared the minimum order count."""
+    if on_time.empty:
+        return (
+            "No seller has enough deliveries to judge",
+            textwrap.fill(
+                "No seller reached the minimum delivered-order count, so none can be compared against "
+                f"the {target:g}% on-time target with any confidence. There is nothing to report here "
+                "until the sellers have more orders behind them.",
+                100,
+            ),
+        )
+    worst, worst_flag = on_time.iloc[0], flags.iloc[0]
+    flagged = int((flags["status"] == "below target").sum())
+    close = int((flags["status"] == "too close to call").sum())
+    lead = textwrap.fill(
+        f"Seller **{int(worst['seller_id'])}** ({worst['category']}, {worst['region']}) delivers on time "
+        f"only **{worst['on_time_pct']}%** of the time across {int(worst['delivered_orders'])} orders. "
+        f"Even the top of its 95% confidence interval ({worst_flag['ci_low_pct']}% to "
+        f"{worst_flag['ci_high_pct']}%) is under the {target:g}% target, so this is not bad luck.",
+        100,
+    )
+    if len(flags) == 1:
+        heading = "The only seller with enough deliveries is late"
+        rest = (
+            f"It is the only seller with enough deliveries to judge, so there is no field to rank it "
+            f"against (`seller_flags.csv`). Recommendation: review seller {int(worst['seller_id'])}'s "
+            "promised delivery windows and flag its late orders before the buyer has to ask."
+        )
+    else:
+        runners = flags.iloc[1 : min(4, len(flags))]["on_time_pct"]
+        were = "is" if flagged == 1 else "are"
+        heading = "One seller is reliably late, and the next few are not"
+        rest = (
+            f"The next lowest sellers ({runners.min()}% to {runners.max()}% on time) look worrying in a "
+            f"ranked list, but they are not clearly below target: {close} sellers are **too close to "
+            f"call**, because their intervals still include {target:g}%. Their low rank may just be "
+            f"chance, and chasing them would mean chasing noise. Only {flagged} of {len(flags)} sellers "
+            f"{were} reliably below target (`seller_flags.csv`). Recommendation: review seller "
+            f"{int(worst['seller_id'])}'s promised delivery windows, flag its late orders before the "
+            'buyer has to ask, and recheck the "too close to call" sellers once they have more orders.'
+        )
+    return heading, lead + "\n\n" + textwrap.fill(rest, 100)
+
+
 def findings(r):
     m, c, s = r["monthly_kpis"], r["cancellation_rate_by_month"], r["seller_on_time"]
     d = r["cancellation_drilldown"]
     f = r["seller_flags"]
     target = ON_TIME_TARGET
-    worst_flag = f.iloc[0]
-    flagged = int((f["status"] == "below target").sum())
-    close = int((f["status"] == "too close to call").sum())
+    # s and f are empty whenever no seller clears the 30-delivery bar in seller_on_time, which
+    # a short date range or a small dataset does easily. Every .iloc below used to assume at
+    # least two rows, so findings() died on an IndexError instead of saying there was nothing
+    # to report.
+    seller_heading, seller_paragraphs = seller_text(s, f, target)
     rv = r["repeat_vs_one_time"].set_index("segment")
-    worst = s.iloc[0]
     peak = c.loc[c["cancel_rate_pct"].idxmax()]
     typical = c.loc[c["month"] != peak["month"], "cancel_rate_pct"].median()
     rep, one = rv.loc["repeat"], rv.loc["one-time"]
@@ -245,18 +291,8 @@ groups swing the most, because a few orders move their rate a lot.
 When everything moves together, the cause is usually marketplace-wide: a checkout or payment
 problem, a policy or pricing change, or a stock-out across many sellers. That is where I would look next.
 
-## 2. One seller is reliably late, and the next few are not
-Seller **{int(worst["seller_id"])}** ({worst["category"]}, {worst["region"]}) delivers on time
-only **{worst["on_time_pct"]}%** of the time across {int(worst["delivered_orders"])} orders. Even the top of its
-95% confidence interval ({worst_flag["ci_low_pct"]}% to {worst_flag["ci_high_pct"]}%) is under the {target:g}% target, so this is
-not bad luck.
-
-The next lowest sellers ({f.iloc[1]["on_time_pct"]}% to {f.iloc[min(3, len(f) - 1)]["on_time_pct"]}% on time) look worrying in a ranked
-list, but they are not clearly below target: {close} sellers are **too close to call**, because their
-intervals still include {target:g}%. Their low rank may just be chance, and chasing them would mean
-chasing noise. Only {flagged} of {len(f)} sellers is reliably below target (`seller_flags.csv`).
-Recommendation: review seller {int(worst["seller_id"])}'s promised delivery windows, flag its late orders
-before the buyer has to ask, and recheck the "too close to call" sellers once they have more orders.
+## 2. {seller_heading}
+{seller_paragraphs}
 
 ## 3. Repeat buyers carry the revenue
 Repeat buyers are {int(rep["buyers"])} of {int(rep["buyers"] + one["buyers"])} buyers but account for

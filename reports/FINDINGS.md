@@ -16,17 +16,16 @@ When everything moves together, the cause is usually marketplace-wide: a checkou
 problem, a policy or pricing change, or a stock-out across many sellers. That is where I would look next.
 
 ## 2. One seller is reliably late, and the next few are not
-Seller **7** (Produce, Milwaukee) delivers on time
-only **64.3%** of the time across 84 orders. Even the top of its
-95% confidence interval (53.6% to 73.7%) is under the 85% target, so this is
-not bad luck.
+Seller **7** (Produce, Milwaukee) delivers on time only **64.3%** of the time across 84 orders. Even
+the top of its 95% confidence interval (53.6% to 73.7%) is under the 85% target, so this is not bad
+luck.
 
-The next lowest sellers (86.2% to 88.0% on time) look worrying in a ranked
-list, but they are not clearly below target: 19 sellers are **too close to call**, because their
-intervals still include 85%. Their low rank may just be chance, and chasing them would mean
-chasing noise. Only 1 of 40 sellers is reliably below target (`seller_flags.csv`).
-Recommendation: review seller 7's promised delivery windows, flag its late orders
-before the buyer has to ask, and recheck the "too close to call" sellers once they have more orders.
+The next lowest sellers (86.2% to 88.0% on time) look worrying in a ranked list, but they are not
+clearly below target: 19 sellers are **too close to call**, because their intervals still include
+85%. Their low rank may just be chance, and chasing them would mean chasing noise. Only 1 of 40
+sellers is reliably below target (`seller_flags.csv`). Recommendation: review seller 7's promised
+delivery windows, flag its late orders before the buyer has to ask, and recheck the "too close to
+call" sellers once they have more orders.
 
 ## 3. Repeat buyers carry the revenue
 Repeat buyers are 508 of 778 buyers but account for
