@@ -3,6 +3,7 @@
 import math
 import re
 import sqlite3
+import textwrap
 from pathlib import Path
 
 import matplotlib
@@ -168,6 +169,36 @@ def charts(r, outdir):
     plt.close(fig)
 
 
+def month_before(month):
+    """The 'YYYY-MM' before a 'YYYY-MM'."""
+    year, m = (int(x) for x in month.split("-"))
+    return f"{year - 1:04d}-12" if m == 1 else f"{year:04d}-{m - 1:02d}"
+
+
+def spike_text(spike_cohort, prior_cohort, spike_ret, prior_ret):
+    """Finding 4's middle sentences, which only hold when the cohorts they name exist."""
+    tail = "Together with finding 3, the biggest lever is the second order."
+    if spike_ret is None:
+        return tail
+    opening = (
+        f"The {spike_cohort} cohort, which started during the cancellation spike, came back at "
+        f"**{spike_ret}%**."
+    )
+    if prior_ret is None:
+        return (
+            f"{opening} There is no {prior_cohort} cohort of comparable size to set against it, so this "
+            f"data cannot show whether the spike drove new buyers away. {tail}"
+        )
+    if prior_ret < spike_ret:
+        verdict = (
+            f"but {prior_cohort}'s cohort ({prior_ret}%) was lower without any spike, so this data "
+            "cannot show that the spike drove new buyers away"
+        )
+    else:
+        verdict = f"and {prior_cohort}'s cohort, before the spike, came back at {prior_ret}%"
+    return f"{opening} That is below average, {verdict}. {tail}"
+
+
 def findings(r):
     m, c, s = r["monthly_kpis"], r["cancellation_rate_by_month"], r["seller_on_time"]
     d = r["cancellation_drilldown"]
@@ -185,8 +216,15 @@ def findings(r):
     m1 = cr[(cr.months_after == 1) & (cr.cohort_buyers >= MIN_COHORT)]
     ret1 = 100 * m1.active_buyers.sum() / m1.cohort_buyers.sum()
     ret1_lo, ret1_hi = m1.retention_pct.min(), m1.retention_pct.max()
-    aug1 = m1.set_index("cohort").loc["2025-08", "retention_pct"]
-    jul1 = m1.set_index("cohort").loc["2025-07", "retention_pct"]
+    # The comparison is "the cohort that started during the spike, against the one before it".
+    # Those were written in as "2025-08" and "2025-07", which is only the same thing for the
+    # data that happened to be committed. The spike month is already known here, so read it.
+    by_cohort = m1.set_index("cohort")["retention_pct"]
+    spike_cohort, prior_cohort = peak["month"], month_before(peak["month"])
+    spike_paragraph = textwrap.fill(
+        spike_text(spike_cohort, prior_cohort, by_cohort.get(spike_cohort), by_cohort.get(prior_cohort)),
+        100,
+    )
     share = 100 * rep["total_spend"] / (rep["total_spend"] + one["total_spend"])
     best_month = m.loc[m["gmv"].idxmax()]
     cat = r["category_performance"].iloc[0]
@@ -228,9 +266,7 @@ Recommendation: put effort into getting a second order from new buyers.
 ## 4. Most new buyers do not come back the next month
 Across cohorts of at least {MIN_COHORT} buyers, **{ret1:.0f}%** of new buyers placed another order the
 month after their first one (cohort range {ret1_lo}% to {ret1_hi}%, see `cohort_retention.csv`).
-The August cohort, which started during the cancellation spike, came back at **{aug1}%**. That is
-below average, but July's cohort ({jul1}%) was lower without any spike, so this data cannot show that the
-spike drove new buyers away. Together with finding 3, the biggest lever is the second order.
+{spike_paragraph}
 
 ## 5. Revenue overview
 Best month for GMV was **{best_month["month"]}** (${best_month["gmv"]:,.0f}). The top category by GMV

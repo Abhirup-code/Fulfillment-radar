@@ -163,3 +163,29 @@ def test_the_database_refuses_an_order_from_a_seller_who_does_not_exist():
         con.execute(
             "INSERT INTO orders VALUES (999998, 1, 987654321, '2025-06-01', 1, 10.0, 'delivered', 2, 2)"
         )
+
+
+def test_month_before_wraps_the_year():
+    from src.analyze import month_before
+
+    assert month_before("2025-08") == "2025-07"
+    assert month_before("2025-01") == "2024-12"
+    assert month_before("2025-10") == "2025-09"
+
+
+def test_the_spike_paragraph_follows_the_data_not_a_hardcoded_month(tmp_path):
+    """The comparison used to name 2025-08 and 2025-07 outright, so on data whose spike landed
+    anywhere else the report described a month it had not measured."""
+    from src.analyze import build_db, findings, run_all
+    from src.generate_data import generate
+
+    sellers, buyers, orders = generate(seed=42)
+    # Move every order back two months: the planted August spike becomes a June one.
+    shifted = pd.to_datetime(orders.order_date) - pd.DateOffset(months=2)
+    orders = orders.assign(order_date=shifted.dt.strftime("%Y-%m-%d"))
+    for name, df in (("sellers", sellers), ("buyers", buyers), ("orders", orders)):
+        df.to_csv(tmp_path / f"{name}.csv", index=False)
+
+    text = findings(run_all(build_db(tmp_path)))
+    assert "2025-06 cohort, which started during the cancellation spike" in text
+    assert "2025-08 cohort" not in text
