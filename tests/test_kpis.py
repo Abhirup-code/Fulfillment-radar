@@ -1,4 +1,5 @@
 import pandas as pd
+import pytest
 
 from src.analyze import build_db, run_all
 from src.generate_data import generate
@@ -131,3 +132,26 @@ def test_the_dataset_actually_contains_disputed_orders():
     """Without these the test above would pass on a technicality."""
     con = build_db()
     assert con.execute("SELECT COUNT(*) FROM orders WHERE status='disputed'").fetchone()[0] > 0
+
+
+def test_the_database_refuses_an_order_from_a_buyer_who_does_not_exist():
+    """schema.sql has always declared these foreign keys. SQLite ignored them until build_db
+    turned the pragma on, so an orphan row used to insert cleanly and then vanish from joins."""
+    import sqlite3
+
+    con = build_db()
+    assert con.execute("PRAGMA foreign_keys").fetchone()[0] == 1
+    with pytest.raises(sqlite3.IntegrityError):
+        con.execute(
+            "INSERT INTO orders VALUES (999999, 123456789, 1, '2025-06-01', 1, 10.0, 'delivered', 2, 2)"
+        )
+
+
+def test_the_database_refuses_an_order_from_a_seller_who_does_not_exist():
+    import sqlite3
+
+    con = build_db()
+    with pytest.raises(sqlite3.IntegrityError):
+        con.execute(
+            "INSERT INTO orders VALUES (999998, 1, 987654321, '2025-06-01', 1, 10.0, 'delivered', 2, 2)"
+        )

@@ -19,7 +19,13 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def build_db(data_dir=ROOT / "data"):
     con = sqlite3.connect(":memory:")
+    # SQLite ignores REFERENCES unless this is switched on, per connection, before any data is
+    # loaded. schema.sql has declared the foreign keys since the first commit and nothing has
+    # ever enforced them: an order naming a buyer and a seller that do not exist loaded without
+    # complaint and then quietly dropped out of every query that joins.
+    con.execute("PRAGMA foreign_keys = ON")
     con.executescript((ROOT / "sql" / "schema.sql").read_text())
+    # Parents before children, or the orders insert fails against its own foreign keys.
     for t in ("sellers", "buyers", "orders"):
         pd.read_csv(Path(data_dir) / f"{t}.csv").to_sql(t, con, if_exists="append", index=False)
     return con
