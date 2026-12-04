@@ -121,3 +121,25 @@ def test_a_buyer_with_a_broken_signup_date_no_longer_hides_an_early_order():
     buyers.loc[buyers.buyer_id == 1, "signup_date"] = "2025-13-45"
     problems = check(sellers, buyers, orders)
     assert any("unreadable signup date" in p for p in problems)
+
+
+def test_a_negative_delivery_time_is_reported():
+    """actual_days had no floor, and -5 <= promised_days, so the order counted as on time."""
+    sellers, buyers, orders = data()
+    orders.loc[orders.index[0], "actual_days"] = -5
+    assert any("negative delivery time" in p for p in check(sellers, buyers, orders))
+
+
+def test_an_order_dated_in_the_future_is_reported():
+    """One such order becomes the latest month in the data, which every cohort is measured
+    against, so it quietly empties the retention grid."""
+    sellers, buyers, orders = data()
+    orders.loc[orders.index[0], "order_date"] = "2099-01-01"
+    assert any("dated in the future" in p for p in check(sellers, buyers, orders))
+
+
+def test_a_delivery_time_of_zero_days_is_fine():
+    """Same-day delivery is unusual, not wrong. The check is for negatives only."""
+    sellers, buyers, orders = data()
+    orders.loc[orders.index[0], "actual_days"] = 0
+    assert not any("negative delivery time" in p for p in check(sellers, buyers, orders))
