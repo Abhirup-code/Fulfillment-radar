@@ -99,3 +99,25 @@ def test_generate_data_honours_the_order_count(tmp_path):
         capture_output=True,
     )
     assert len(pd.read_csv(tmp_path / "orders.csv")) == 250
+
+
+def test_an_unreadable_signup_date_is_reported():
+    """It parsed to NaT, and every comparison against NaT is False, so the column went
+    unreported AND quietly disabled the "ordered before signup" check for that buyer."""
+    sellers, buyers, orders = data()
+    buyers.loc[buyers.buyer_id == 1, "signup_date"] = "not a date"
+    assert any("unreadable signup date" in p for p in check(sellers, buyers, orders))
+
+
+def test_an_empty_signup_date_is_reported():
+    sellers, buyers, orders = data()
+    buyers.loc[buyers.buyer_id == 1, "signup_date"] = ""
+    assert any("unreadable signup date" in p for p in check(sellers, buyers, orders))
+
+
+def test_a_buyer_with_a_broken_signup_date_no_longer_hides_an_early_order():
+    """Two problems, and the old code reported neither."""
+    sellers, buyers, orders = data()
+    buyers.loc[buyers.buyer_id == 1, "signup_date"] = "2025-13-45"
+    problems = check(sellers, buyers, orders)
+    assert any("unreadable signup date" in p for p in problems)
