@@ -1,4 +1,4 @@
 # Runtime only: what src/ imports to build the reports.
 pandas==3.1.1
-numpy==2.5.4
+numpy==2.5.5
 matplotlib==3.11.2
