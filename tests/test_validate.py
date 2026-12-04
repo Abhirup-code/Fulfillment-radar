@@ -62,3 +62,40 @@ def test_bad_data_stops_the_report(tmp_path, monkeypatch):
     monkeypatch.setattr("src.analyze.load_csvs", lambda: [s, b, o])
     with pytest.raises(SystemExit, match="no reports were written"):
         main()
+
+
+def test_generate_data_creates_the_output_directory(tmp_path):
+    """--out anywhere that did not already exist failed with "Cannot save file into a
+    non-existent directory", after generating the data it was about to discard."""
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1]
+    out = tmp_path / "a" / "b"
+    result = subprocess.run(
+        [sys.executable, "src/generate_data.py", "--out", str(out), "--orders", "200"],
+        cwd=root,
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0, result.stderr
+    assert sorted(p.name for p in out.glob("*.csv")) == ["buyers.csv", "orders.csv", "sellers.csv"]
+
+
+def test_generate_data_honours_the_order_count(tmp_path):
+    """--orders was not wired up at all: the CLI always produced the default 4000."""
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    import pandas as pd
+
+    root = Path(__file__).resolve().parents[1]
+    subprocess.run(
+        [sys.executable, "src/generate_data.py", "--out", str(tmp_path), "--orders", "250"],
+        cwd=root,
+        check=True,
+        capture_output=True,
+    )
+    assert len(pd.read_csv(tmp_path / "orders.csv")) == 250

@@ -6,6 +6,7 @@ something real to find. Nothing here comes from any real company.
 """
 
 import argparse
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -112,12 +113,17 @@ def generate(seed=42, n_sellers=40, n_buyers=1200, n_orders=4000):
 
 
 if __name__ == "__main__":
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--out", default="data")
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--out", default="data", help="directory to write the three CSVs into")
     ap.add_argument("--seed", type=int, default=42)
+    ap.add_argument("--orders", type=int, default=4000, help="how many orders to generate")
     a = ap.parse_args()
-    s, b, o = generate(a.seed)
-    s.to_csv(f"{a.out}/sellers.csv", index=False)
-    b.to_csv(f"{a.out}/buyers.csv", index=False)
-    o.to_csv(f"{a.out}/orders.csv", index=False)
-    print(f"sellers={len(s)} buyers={len(b)} orders={len(o)}")
+    # --out pointed anywhere that did not already exist failed with "Cannot save file into a
+    # non-existent directory", after the data had been generated and was about to be thrown away.
+    out = Path(a.out)
+    out.mkdir(parents=True, exist_ok=True)
+    s, b, o = generate(a.seed, n_orders=a.orders)
+    s.to_csv(out / "sellers.csv", index=False)
+    b.to_csv(out / "buyers.csv", index=False)
+    o.to_csv(out / "orders.csv", index=False)
+    print(f"sellers={len(s)} buyers={len(b)} orders={len(o)} -> {out}/")
