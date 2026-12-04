@@ -241,3 +241,17 @@ def test_the_retention_rate_does_not_become_nan_when_no_cohort_is_big_enough(tmp
     assert "nan" not in text.lower()
     assert "No cohort is big enough to measure repeat ordering" in text
     assert not [w for w in recwarn if issubclass(w.category, RuntimeWarning)]
+
+
+def test_the_two_order_counts_are_named_apart():
+    """monthly_kpis and cancellation_rate_by_month both had a column called "orders" for the
+    same month, holding different numbers, because only one of them excludes cancellations."""
+    r = run_all(build_db())
+    monthly = r["monthly_kpis"]
+    cancels = r["cancellation_rate_by_month"]
+    assert "orders" not in monthly.columns
+    assert "billable_orders" in monthly.columns
+
+    joined = monthly.set_index("month").join(cancels.set_index("month"), how="inner")
+    gap = (joined["orders"] - joined["billable_orders"]).sum()
+    assert gap == joined["cancelled"].sum() > 0
