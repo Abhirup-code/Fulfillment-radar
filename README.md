@@ -1,6 +1,6 @@
 # Fulfillment Radar
 
-[![CI](https://github.com/Abhirup-code/Fulfillment-radar/actions/workflows/ci.yml/badge.svg)](https://github.com/Abhirup-code/Fulfillment-radar/actions/workflows/ci.yml)
+[![CI](https://github.com/Abhirup-code/fulfillment-radar/actions/workflows/ci.yml/badge.svg)](https://github.com/Abhirup-code/Fulfillment-radar/actions/workflows/ci.yml)
 [![License: Apache 2.0](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](LICENSE)
 
 SQL and Python analytics for a B2B food-supply marketplace: monthly revenue, order value, cancellations, seller delivery performance, and repeat-buyer behavior.
@@ -11,10 +11,11 @@ SQL and Python analytics for a B2B food-supply marketplace: monthly revenue, ord
 
 From [`reports/FINDINGS.md`](reports/FINDINGS.md), on the synthetic data:
 
-1. **Cancellations spiked to 16.3% in August 2025**, against about 3% normally, and the rate rose in
-   every region and category at once. That points to a marketplace-wide cause, not one bad seller.
-2. **Only 1 of 40 sellers is reliably late** (seller 7, on time 64% of the time). 15 others look low
-   in a ranking but are too close to call once you account for sample size.
+1. **Cancellations spiked to 16.3% in August 2025**, against about 3% normally, and the rate rose
+   across every region and category that had orders that month. That points to a marketplace-wide
+   cause, not one bad seller.
+2. **Only 1 of 40 sellers is reliably late** (seller 7, on time 64.3% of the time). 19 others look
+   low in a ranking but are too close to call once you account for sample size.
 3. **Repeat buyers are 65% of buyers but 94% of spend**, and only about **42%** of new buyers order
    again the next month. The second order is the biggest lever.
 
@@ -22,7 +23,7 @@ From [`reports/FINDINGS.md`](reports/FINDINGS.md), on the synthetic data:
 
 | Question | Where |
 |---|---|
-| How are GMV, orders, and average order value trending? | `sql/kpis.sql` (monthly_kpis) |
+| How are GMV, order volume, and average order value trending? | `sql/kpis.sql` (monthly_kpis) |
 | When did cancellations spike? | cancellation_rate_by_month |
 | Was the spike one region or category, or everywhere? | cancellation_drilldown |
 | Which sellers deliver late? | seller_on_time |
@@ -52,10 +53,16 @@ Results are written to `reports/` as CSV files, charts, and a short written summ
 ## Run it
 
 ```bash
-pip install -r requirements.txt
-python src/generate_data.py      # writes data/*.csv (seeded, so the output is repeatable)
-python -m src.analyze            # loads SQLite, runs the SQL, writes reports/
-python -m pytest -v              # 29 tests
+pip install -r requirements.txt       # pandas, numpy, matplotlib: enough to build the reports
+python src/generate_data.py           # writes data/*.csv (seeded, so the output is repeatable)
+python -m src.analyze                 # loads SQLite, runs the SQL, writes reports/
+```
+
+To run the tests you also need the dev set, which adds pytest, pytest-cov and ruff:
+
+```bash
+pip install -r requirements-dev.txt
+python -m pytest -v
 ```
 
 ## Tests and checks
@@ -81,6 +88,10 @@ code, and runs the tests with a 90% coverage floor.
 - **Repeat buyer** means two or more non-cancelled orders.
 - **Cohort** means the month of a buyer's first non-cancelled order. Retention compares only cohorts
   of 20 or more buyers, because smaller ones swing too much.
+- **Delivered** means status `delivered`. Disputed orders are left out of the on-time rate, because
+  whether they arrived on time is the thing in dispute.
+- `monthly_kpis` calls its count **billable_orders**, since it excludes cancellations.
+  `cancellation_rate_by_month.orders` counts every order, so the two differ.
 
 ## License
 
