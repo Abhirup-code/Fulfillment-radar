@@ -226,3 +226,18 @@ def test_findings_handles_exactly_one_qualifying_seller(tmp_path):
     text = findings(r)
     assert "no field to rank it against" in text
     assert "too close to call" not in text.split("## 3.")[0]
+
+
+def test_the_retention_rate_does_not_become_nan_when_no_cohort_is_big_enough(tmp_path, recwarn):
+    """It was a bare sum/sum. With every cohort under the minimum that is 0/0, so the report
+    printed "**nan%** of new buyers" after a RuntimeWarning nobody was reading."""
+    from src.analyze import findings
+
+    orders = pd.read_csv(DATA / "orders.csv")
+    r = _reports_for(orders[orders.seller_id == 7], tmp_path)
+    assert (r["cohort_retention"]["cohort_buyers"] < 20).all()
+
+    text = findings(r)
+    assert "nan" not in text.lower()
+    assert "No cohort is big enough to measure repeat ordering" in text
+    assert not [w for w in recwarn if issubclass(w.category, RuntimeWarning)]

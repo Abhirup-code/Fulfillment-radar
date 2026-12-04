@@ -244,6 +244,35 @@ def seller_text(on_time, flags, target):
     return heading, lead + "\n\n" + textwrap.fill(rest, 100)
 
 
+def retention_text(month_one):
+    """Finding 4's heading and opening line, for however many cohorts are big enough to use.
+
+    The rate was a plain sum/sum. With no cohort above the minimum that is 0/0, which numpy
+    answers with nan and a RuntimeWarning, and the report then printed "**nan%** of new buyers".
+    """
+    buyers = int(month_one["cohort_buyers"].sum())
+    if buyers == 0:
+        return (
+            "No cohort is big enough to measure repeat ordering",
+            textwrap.fill(
+                f"No month produced {MIN_COHORT} or more new buyers, which is the minimum this report "
+                "uses before quoting a retention rate. Smaller cohorts swing too much to compare.",
+                100,
+            ),
+        )
+    rate = 100 * int(month_one["active_buyers"].sum()) / buyers
+    return (
+        "Most new buyers do not come back the next month",
+        textwrap.fill(
+            f"Across cohorts of at least {MIN_COHORT} buyers, **{rate:.0f}%** of new buyers placed "
+            f"another order the month after their first one (cohort range "
+            f"{month_one['retention_pct'].min()}% to {month_one['retention_pct'].max()}%, see "
+            "`cohort_retention.csv`).",
+            100,
+        ),
+    )
+
+
 def findings(r):
     m, c, s = r["monthly_kpis"], r["cancellation_rate_by_month"], r["seller_on_time"]
     d = r["cancellation_drilldown"]
@@ -260,11 +289,10 @@ def findings(r):
     rep, one = rv.loc["repeat"], rv.loc["one-time"]
     cr = r["cohort_retention"]
     m1 = cr[(cr.months_after == 1) & (cr.cohort_buyers >= MIN_COHORT)]
-    ret1 = 100 * m1.active_buyers.sum() / m1.cohort_buyers.sum()
-    ret1_lo, ret1_hi = m1.retention_pct.min(), m1.retention_pct.max()
     # The comparison is "the cohort that started during the spike, against the one before it".
     # Those were written in as "2025-08" and "2025-07", which is only the same thing for the
     # data that happened to be committed. The spike month is already known here, so read it.
+    retention_heading, retention_lead = retention_text(m1)
     by_cohort = m1.set_index("cohort")["retention_pct"]
     spike_cohort, prior_cohort = peak["month"], month_before(peak["month"])
     spike_paragraph = textwrap.fill(
@@ -299,9 +327,8 @@ Repeat buyers are {int(rep["buyers"])} of {int(rep["buyers"] + one["buyers"])} b
 **{share:.0f}%** of spend (average ${rep["avg_spend"]:,.0f} against ${one["avg_spend"]:,.0f} for one-time buyers).
 Recommendation: put effort into getting a second order from new buyers.
 
-## 4. Most new buyers do not come back the next month
-Across cohorts of at least {MIN_COHORT} buyers, **{ret1:.0f}%** of new buyers placed another order the
-month after their first one (cohort range {ret1_lo}% to {ret1_hi}%, see `cohort_retention.csv`).
+## 4. {retention_heading}
+{retention_lead}
 {spike_paragraph}
 
 ## 5. Revenue overview

@@ -33,8 +33,8 @@ Repeat buyers are 508 of 778 buyers but account for
 Recommendation: put effort into getting a second order from new buyers.
 
 ## 4. Most new buyers do not come back the next month
-Across cohorts of at least 20 buyers, **42%** of new buyers placed another order the
-month after their first one (cohort range 28.8% to 48.3%, see `cohort_retention.csv`).
+Across cohorts of at least 20 buyers, **42%** of new buyers placed another order the month after
+their first one (cohort range 28.8% to 48.3%, see `cohort_retention.csv`).
 The 2025-08 cohort, which started during the cancellation spike, came back at **34.2%**. That is
 below average, but 2025-07's cohort (28.8%) was lower without any spike, so this data cannot show
 that the spike drove new buyers away. Together with finding 3, the biggest lever is the second
