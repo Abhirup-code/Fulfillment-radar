@@ -1,8 +1,16 @@
+from pathlib import Path
+
 import pandas as pd
 import pytest
 
 from src.analyze import build_db, run_all
 from src.generate_data import generate
+
+# Anchored to this file, not to the working directory. Three tests below read the committed
+# CSVs, and with a relative path they passed only when pytest happened to be invoked from the
+# repository root. Run from anywhere else, including most IDE test runners, they failed with
+# FileNotFoundError on data that was sitting right there.
+DATA = Path(__file__).resolve().parents[1] / "data"
 
 
 def test_data_is_deterministic():
@@ -20,14 +28,14 @@ def test_no_orphan_foreign_keys():
 
 
 def test_order_ids_unique_and_amounts_positive():
-    o = pd.read_csv("data/orders.csv")
+    o = pd.read_csv(DATA / "orders.csv")
     assert o.order_id.is_unique and (o.amount > 0).all()
 
 
 def test_gmv_reconciles_with_raw_data():
     con = build_db()
     r = run_all(con)
-    raw = pd.read_csv("data/orders.csv")
+    raw = pd.read_csv(DATA / "orders.csv")
     expected = round(raw.loc[raw.status != "cancelled", "amount"].sum(), 2)
     assert round(r["monthly_kpis"]["gmv"].sum(), 2) == expected
 
@@ -107,7 +115,7 @@ def test_every_buyer_with_an_order_is_in_exactly_one_cohort():
 
 def test_month_one_retention_matches_a_pandas_recount():
     cr = run_all(build_db())["cohort_retention"].set_index(["cohort", "months_after"])
-    o = pd.read_csv("data/orders.csv")
+    o = pd.read_csv(DATA / "orders.csv")
     o = o[o.status != "cancelled"].assign(month=lambda d: pd.PeriodIndex(d.order_date, freq="M"))
     first = o.groupby("buyer_id").month.min()
     sept = first[first == pd.Period("2025-09", "M")].index
