@@ -113,3 +113,21 @@ def test_month_one_retention_matches_a_pandas_recount():
     came_back = o[o.buyer_id.isin(sept) & (o.month == pd.Period("2025-10", "M"))].buyer_id.nunique()
     assert cr.loc[("2025-09", 1), "active_buyers"] == came_back
     assert cr.loc[("2025-09", 1), "cohort_buyers"] == len(sept)
+
+
+def test_only_delivered_orders_count_towards_the_on_time_rate():
+    """It used to be status != 'cancelled', so disputed orders landed in a column called
+    delivered_orders and in the rate computed from it."""
+    con = build_db()
+    report = run_all(con)["seller_on_time"].set_index("seller_id")
+    truth = dict(
+        con.execute("SELECT seller_id, COUNT(*) FROM orders WHERE status='delivered' GROUP BY seller_id")
+    )
+    for seller_id, row in report.iterrows():
+        assert row["delivered_orders"] == truth[seller_id]
+
+
+def test_the_dataset_actually_contains_disputed_orders():
+    """Without these the test above would pass on a technicality."""
+    con = build_db()
+    assert con.execute("SELECT COUNT(*) FROM orders WHERE status='disputed'").fetchone()[0] > 0

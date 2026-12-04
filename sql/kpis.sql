@@ -21,12 +21,16 @@ ORDER BY month;
 
 -- name: seller_on_time
 -- On-time = delivered within the promised number of days.
+-- Only status = 'delivered' counts. This used to read status != 'cancelled', which quietly
+-- swept disputed orders into a column named delivered_orders and into the rate built from it.
+-- A disputed order is one where the buyer says something went wrong, so whether it arrived on
+-- time is exactly the thing in question; it is not evidence either way about the seller.
 SELECT o.seller_id, s.category, s.region,
        COUNT(*) AS delivered_orders,
        ROUND(100.0 * SUM(o.actual_days <= o.promised_days) / COUNT(*), 1) AS on_time_pct,
        ROUND(SUM(o.amount), 2) AS gmv
 FROM orders o JOIN sellers s USING (seller_id)
-WHERE o.status != 'cancelled'
+WHERE o.status = 'delivered'
 GROUP BY o.seller_id
 HAVING delivered_orders >= 30
 ORDER BY on_time_pct ASC;
