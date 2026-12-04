@@ -1,7 +1,16 @@
+from pathlib import Path
+
 import pandas as pd
+import pytest
 
 from src.analyze import build_db, run_all
 from src.generate_data import generate
+
+# Anchored to this file, not to the working directory. Three tests below read the committed
+# CSVs, and with a relative path they passed only when pytest happened to be invoked from the
+# repository root. Run from anywhere else, including most IDE test runners, they failed with
+# FileNotFoundError on data that was sitting right there.
+DATA = Path(__file__).resolve().parents[1] / "data"
 
 
 def test_data_is_deterministic():
@@ -19,14 +28,14 @@ def test_no_orphan_foreign_keys():
 
 
 def test_order_ids_unique_and_amounts_positive():
-    o = pd.read_csv("data/orders.csv")
+    o = pd.read_csv(DATA / "orders.csv")
     assert o.order_id.is_unique and (o.amount > 0).all()
 
 
 def test_gmv_reconciles_with_raw_data():
     con = build_db()
     r = run_all(con)
-    raw = pd.read_csv("data/orders.csv")
+    raw = pd.read_csv(DATA / "orders.csv")
     expected = round(raw.loc[raw.status != "cancelled", "amount"].sum(), 2)
     assert round(r["monthly_kpis"]["gmv"].sum(), 2) == expected
 
@@ -106,10 +115,174 @@ def test_every_buyer_with_an_order_is_in_exactly_one_cohort():
 
 def test_month_one_retention_matches_a_pandas_recount():
     cr = run_all(build_db())["cohort_retention"].set_index(["cohort", "months_after"])
-    o = pd.read_csv("data/orders.csv")
+    o = pd.read_csv(DATA / "orders.csv")
     o = o[o.status != "cancelled"].assign(month=lambda d: pd.PeriodIndex(d.order_date, freq="M"))
     first = o.groupby("buyer_id").month.min()
     sept = first[first == pd.Period("2025-09", "M")].index
     came_back = o[o.buyer_id.isin(sept) & (o.month == pd.Period("2025-10", "M"))].buyer_id.nunique()
     assert cr.loc[("2025-09", 1), "active_buyers"] == came_back
     assert cr.loc[("2025-09", 1), "cohort_buyers"] == len(sept)
+
+
+def test_only_delivered_orders_count_towards_the_on_time_rate():
+    """It used to be status != 'cancelled', so disputed orders landed in a column called
+    delivered_orders and in the rate computed from it."""
+    con = build_db()
+    report = run_all(con)["seller_on_time"].set_index("seller_id")
+    truth = dict(
+        con.execute("SELECT seller_id, COUNT(*) FROM orders WHERE status='delivered' GROUP BY seller_id")
+    )
+    for seller_id, row in report.iterrows():
+        assert row["delivered_orders"] == truth[seller_id]
+
+
+def test_the_dataset_actually_contains_disputed_orders():
+    """Without these the test above would pass on a technicality."""
+    con = build_db()
+    assert con.execute("SELECT COUNT(*) FROM orders WHERE status='disputed'").fetchone()[0] > 0
+
+
+def test_the_database_refuses_an_order_from_a_buyer_who_does_not_exist():
+    """schema.sql has always declared these foreign keys. SQLite ignored them until build_db
+    turned the pragma on, so an orphan row used to insert cleanly and then vanish from joins."""
+    import sqlite3
+
+    con = build_db()
+    assert con.execute("PRAGMA foreign_keys").fetchone()[0] == 1
+    with pytest.raises(sqlite3.IntegrityError):
+        con.execute(
+            "INSERT INTO orders VALUES (999999, 123456789, 1, '2025-06-01', 1, 10.0, 'delivered', 2, 2)"
+        )
+
+
+def test_the_database_refuses_an_order_from_a_seller_who_does_not_exist():
+    import sqlite3
+
+    con = build_db()
+    with pytest.raises(sqlite3.IntegrityError):
+        con.execute(
+            "INSERT INTO orders VALUES (999998, 1, 987654321, '2025-06-01', 1, 10.0, 'delivered', 2, 2)"
+        )
+
+
+def test_month_before_wraps_the_year():
+    from src.analyze import month_before
+
+    assert month_before("2025-08") == "2025-07"
+    assert month_before("2025-01") == "2024-12"
+    assert month_before("2025-10") == "2025-09"
+
+
+def test_the_spike_paragraph_follows_the_data_not_a_hardcoded_month(tmp_path):
+    """The comparison used to name 2025-08 and 2025-07 outright, so on data whose spike landed
+    anywhere else the report described a month it had not measured."""
+    from src.analyze import build_db, findings, run_all
+    from src.generate_data import generate
+
+    sellers, buyers, orders = generate(seed=42)
+    # Move every order back two months: the planted August spike becomes a June one.
+    shifted = pd.to_datetime(orders.order_date) - pd.DateOffset(months=2)
+    orders = orders.assign(order_date=shifted.dt.strftime("%Y-%m-%d"))
+    for name, df in (("sellers", sellers), ("buyers", buyers), ("orders", orders)):
+        df.to_csv(tmp_path / f"{name}.csv", index=False)
+
+    text = findings(run_all(build_db(tmp_path)))
+    assert "2025-06 cohort, which started during the cancellation spike" in text
+    assert "2025-08 cohort" not in text
+
+
+def _reports_for(orders, tmp_path):
+    """Build the report set from a modified orders table and the committed sellers/buyers."""
+    from src.analyze import build_db, run_all
+
+    for name in ("sellers", "buyers"):
+        pd.read_csv(DATA / f"{name}.csv").to_csv(tmp_path / f"{name}.csv", index=False)
+    orders.to_csv(tmp_path / "orders.csv", index=False)
+    return run_all(build_db(tmp_path))
+
+
+def test_findings_survives_a_dataset_where_no_seller_qualifies(tmp_path):
+    """A short date range leaves nobody above the 30-delivery bar. findings() used to die on
+    IndexError at s.iloc[0] rather than say there was nothing to report."""
+    from src.analyze import findings
+
+    orders = pd.read_csv(DATA / "orders.csv")
+    r = _reports_for(orders[orders.order_date < "2025-06-01"], tmp_path)
+    assert len(r["seller_on_time"]) == 0
+
+    text = findings(r)
+    assert "No seller has enough deliveries to judge" in text
+    assert "## 3." in text and "## 5." in text  # the rest of the report still builds
+
+
+def test_findings_handles_exactly_one_qualifying_seller(tmp_path):
+    """With one seller there is no field to rank it against, so the comparison is dropped."""
+    from src.analyze import findings
+
+    orders = pd.read_csv(DATA / "orders.csv")
+    r = _reports_for(orders[orders.seller_id == 7], tmp_path)
+    assert len(r["seller_on_time"]) == 1
+
+    text = findings(r)
+    assert "no field to rank it against" in text
+    assert "too close to call" not in text.split("## 3.")[0]
+
+
+def test_the_retention_rate_does_not_become_nan_when_no_cohort_is_big_enough(tmp_path, recwarn):
+    """It was a bare sum/sum. With every cohort under the minimum that is 0/0, so the report
+    printed "**nan%** of new buyers" after a RuntimeWarning nobody was reading."""
+    from src.analyze import findings
+
+    orders = pd.read_csv(DATA / "orders.csv")
+    r = _reports_for(orders[orders.seller_id == 7], tmp_path)
+    assert (r["cohort_retention"]["cohort_buyers"] < 20).all()
+
+    text = findings(r)
+    assert "nan" not in text.lower()
+    assert "No cohort is big enough to measure repeat ordering" in text
+    assert not [w for w in recwarn if issubclass(w.category, RuntimeWarning)]
+
+
+def test_the_two_order_counts_are_named_apart():
+    """monthly_kpis and cancellation_rate_by_month both had a column called "orders" for the
+    same month, holding different numbers, because only one of them excludes cancellations."""
+    r = run_all(build_db())
+    monthly = r["monthly_kpis"]
+    cancels = r["cancellation_rate_by_month"]
+    assert "orders" not in monthly.columns
+    assert "billable_orders" in monthly.columns
+
+    joined = monthly.set_index("month").join(cancels.set_index("month"), how="inner")
+    gap = (joined["orders"] - joined["billable_orders"]).sum()
+    assert gap == joined["cancelled"].sum() > 0
+
+
+def test_a_group_with_no_orders_in_the_spike_month_is_not_counted_as_agreeing(tmp_path):
+    """The paragraph claimed the rate rose in every region and category, then quoted a min and
+    max from pandas, which skips NaN. A group with no orders at all in the spike month was
+    therefore silently folded into "every"."""
+    from src.analyze import findings
+
+    orders = pd.read_csv(DATA / "orders.csv")
+    sellers = pd.read_csv(DATA / "sellers.csv")
+    detroit = sellers.loc[sellers.region == "Detroit", "seller_id"]
+    quiet = orders.seller_id.isin(detroit) & orders.order_date.str.startswith("2025-08")
+    r = _reports_for(orders[~quiet], tmp_path)
+
+    d = r["cancellation_drilldown"]
+    assert (d["peak_orders"] == 0).sum() == 1
+    assert d["peak_cancel_pct"].isna().sum() == 1
+
+    # textwrap.fill means the sentence can break across lines, so compare on one line
+    text = " ".join(findings(r).split())
+    assert "1 of the 15 groups had no orders at all in 2025-08 and are left out" in text
+    assert "rose in every buyer region" not in text
+
+
+def test_the_usual_report_says_nothing_about_missing_groups():
+    """Every group has orders in the spike month in the committed data, so the caveat stays out."""
+    from src.analyze import findings
+
+    text = " ".join(findings(run_all(build_db())).split())
+    assert "had no orders at all" not in text
+    assert "It was not one region or one category" in text

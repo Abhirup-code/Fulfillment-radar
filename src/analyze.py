@@ -3,6 +3,7 @@
 import math
 import re
 import sqlite3
+import textwrap
 from pathlib import Path
 
 import matplotlib
@@ -19,7 +20,13 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def build_db(data_dir=ROOT / "data"):
     con = sqlite3.connect(":memory:")
+    # SQLite ignores REFERENCES unless this is switched on, per connection, before any data is
+    # loaded. schema.sql has declared the foreign keys since the first commit and nothing has
+    # ever enforced them: an order naming a buyer and a seller that do not exist loaded without
+    # complaint and then quietly dropped out of every query that joins.
+    con.execute("PRAGMA foreign_keys = ON")
     con.executescript((ROOT / "sql" / "schema.sql").read_text())
+    # Parents before children, or the orders insert fails against its own foreign keys.
     for t in ("sellers", "buyers", "orders"):
         pd.read_csv(Path(data_dir) / f"{t}.csv").to_sql(t, con, if_exists="append", index=False)
     return con
@@ -162,25 +169,170 @@ def charts(r, outdir):
     plt.close(fig)
 
 
+def month_before(month):
+    """The 'YYYY-MM' before a 'YYYY-MM'."""
+    year, m = (int(x) for x in month.split("-"))
+    return f"{year - 1:04d}-12" if m == 1 else f"{year:04d}-{m - 1:02d}"
+
+
+def spike_text(spike_cohort, prior_cohort, spike_ret, prior_ret):
+    """Finding 4's middle sentences, which only hold when the cohorts they name exist."""
+    tail = "Together with finding 3, the biggest lever is the second order."
+    if spike_ret is None:
+        return tail
+    opening = (
+        f"The {spike_cohort} cohort, which started during the cancellation spike, came back at "
+        f"**{spike_ret}%**."
+    )
+    if prior_ret is None:
+        return (
+            f"{opening} There is no {prior_cohort} cohort of comparable size to set against it, so this "
+            f"data cannot show whether the spike drove new buyers away. {tail}"
+        )
+    if prior_ret < spike_ret:
+        verdict = (
+            f"but {prior_cohort}'s cohort ({prior_ret}%) was lower without any spike, so this data "
+            "cannot show that the spike drove new buyers away"
+        )
+    else:
+        verdict = f"and {prior_cohort}'s cohort, before the spike, came back at {prior_ret}%"
+    return f"{opening} That is below average, {verdict}. {tail}"
+
+
+def seller_text(on_time, flags, target):
+    """Finding 2's heading and body, for however many sellers cleared the minimum order count."""
+    if on_time.empty:
+        return (
+            "No seller has enough deliveries to judge",
+            textwrap.fill(
+                "No seller reached the minimum delivered-order count, so none can be compared against "
+                f"the {target:g}% on-time target with any confidence. There is nothing to report here "
+                "until the sellers have more orders behind them.",
+                100,
+            ),
+        )
+    worst, worst_flag = on_time.iloc[0], flags.iloc[0]
+    flagged = int((flags["status"] == "below target").sum())
+    close = int((flags["status"] == "too close to call").sum())
+    lead = textwrap.fill(
+        f"Seller **{int(worst['seller_id'])}** ({worst['category']}, {worst['region']}) delivers on time "
+        f"only **{worst['on_time_pct']}%** of the time across {int(worst['delivered_orders'])} orders. "
+        f"Even the top of its 95% confidence interval ({worst_flag['ci_low_pct']}% to "
+        f"{worst_flag['ci_high_pct']}%) is under the {target:g}% target, so this is not bad luck.",
+        100,
+    )
+    if len(flags) == 1:
+        heading = "The only seller with enough deliveries is late"
+        rest = (
+            f"It is the only seller with enough deliveries to judge, so there is no field to rank it "
+            f"against (`seller_flags.csv`). Recommendation: review seller {int(worst['seller_id'])}'s "
+            "promised delivery windows and flag its late orders before the buyer has to ask."
+        )
+    else:
+        runners = flags.iloc[1 : min(4, len(flags))]["on_time_pct"]
+        were = "is" if flagged == 1 else "are"
+        heading = "One seller is reliably late, and the next few are not"
+        rest = (
+            f"The next lowest sellers ({runners.min()}% to {runners.max()}% on time) look worrying in a "
+            f"ranked list, but they are not clearly below target: {close} sellers are **too close to "
+            f"call**, because their intervals still include {target:g}%. Their low rank may just be "
+            f"chance, and chasing them would mean chasing noise. Only {flagged} of {len(flags)} sellers "
+            f"{were} reliably below target (`seller_flags.csv`). Recommendation: review seller "
+            f"{int(worst['seller_id'])}'s promised delivery windows, flag its late orders before the "
+            'buyer has to ask, and recheck the "too close to call" sellers once they have more orders.'
+        )
+    return heading, lead + "\n\n" + textwrap.fill(rest, 100)
+
+
+def retention_text(month_one):
+    """Finding 4's heading and opening line, for however many cohorts are big enough to use.
+
+    The rate was a plain sum/sum. With no cohort above the minimum that is 0/0, which numpy
+    answers with nan and a RuntimeWarning, and the report then printed "**nan%** of new buyers".
+    """
+    buyers = int(month_one["cohort_buyers"].sum())
+    if buyers == 0:
+        return (
+            "No cohort is big enough to measure repeat ordering",
+            textwrap.fill(
+                f"No month produced {MIN_COHORT} or more new buyers, which is the minimum this report "
+                "uses before quoting a retention rate. Smaller cohorts swing too much to compare.",
+                100,
+            ),
+        )
+    rate = 100 * int(month_one["active_buyers"].sum()) / buyers
+    return (
+        "Most new buyers do not come back the next month",
+        textwrap.fill(
+            f"Across cohorts of at least {MIN_COHORT} buyers, **{rate:.0f}%** of new buyers placed "
+            f"another order the month after their first one (cohort range "
+            f"{month_one['retention_pct'].min()}% to {month_one['retention_pct'].max()}%, see "
+            "`cohort_retention.csv`).",
+            100,
+        ),
+    )
+
+
+def spread_text(drilldown, peak_month):
+    """Finding 1's "was it one group or all of them" paragraph.
+
+    A group with no orders at all in the peak month gets a NULL rate from the query, which is
+    honest: there is nothing to measure. The sentence was not. It said the rate rose in EVERY
+    region and category, then quoted a min and max from pandas, which skips NaN, so a group
+    with no data silently became a group that agreed with the conclusion.
+    """
+    measured = drilldown[drilldown["peak_orders"] > 0]
+    missing = len(drilldown) - len(measured)
+    if measured.empty:
+        return textwrap.fill(
+            f"No group had any orders in {peak_month}, so the spike cannot be broken down "
+            "(see `cancellation_drilldown.csv`).",
+            100,
+        )
+    body = (
+        f"**It was not one region or one category.** In {peak_month} the rate rose across buyer "
+        f"regions, seller regions and categories alike, to between "
+        f"**{measured['peak_cancel_pct'].min()}%** and **{measured['peak_cancel_pct'].max()}%**, while "
+        f"each of them stayed between {measured['other_cancel_pct'].min()}% and "
+        f"{measured['other_cancel_pct'].max()}% the rest of the year (see "
+        "`cancellation_drilldown.csv`). The smallest groups swing the most, because a few orders "
+        "move their rate a lot."
+    )
+    if missing:
+        body += (
+            f" {missing} of the {len(drilldown)} groups had no orders at all in {peak_month} and are "
+            "left out of that range rather than counted as agreeing with it."
+        )
+    return textwrap.fill(body, 100)
+
+
 def findings(r):
     m, c, s = r["monthly_kpis"], r["cancellation_rate_by_month"], r["seller_on_time"]
     d = r["cancellation_drilldown"]
     f = r["seller_flags"]
     target = ON_TIME_TARGET
-    worst_flag = f.iloc[0]
-    flagged = int((f["status"] == "below target").sum())
-    close = int((f["status"] == "too close to call").sum())
+    # s and f are empty whenever no seller clears the 30-delivery bar in seller_on_time, which
+    # a short date range or a small dataset does easily. Every .iloc below used to assume at
+    # least two rows, so findings() died on an IndexError instead of saying there was nothing
+    # to report.
+    seller_heading, seller_paragraphs = seller_text(s, f, target)
     rv = r["repeat_vs_one_time"].set_index("segment")
-    worst = s.iloc[0]
     peak = c.loc[c["cancel_rate_pct"].idxmax()]
     typical = c.loc[c["month"] != peak["month"], "cancel_rate_pct"].median()
     rep, one = rv.loc["repeat"], rv.loc["one-time"]
     cr = r["cohort_retention"]
     m1 = cr[(cr.months_after == 1) & (cr.cohort_buyers >= MIN_COHORT)]
-    ret1 = 100 * m1.active_buyers.sum() / m1.cohort_buyers.sum()
-    ret1_lo, ret1_hi = m1.retention_pct.min(), m1.retention_pct.max()
-    aug1 = m1.set_index("cohort").loc["2025-08", "retention_pct"]
-    jul1 = m1.set_index("cohort").loc["2025-07", "retention_pct"]
+    # The comparison is "the cohort that started during the spike, against the one before it".
+    # Those were written in as "2025-08" and "2025-07", which is only the same thing for the
+    # data that happened to be committed. The spike month is already known here, so read it.
+    spread_paragraph = spread_text(d, peak["month"])
+    retention_heading, retention_lead = retention_text(m1)
+    by_cohort = m1.set_index("cohort")["retention_pct"]
+    spike_cohort, prior_cohort = peak["month"], month_before(peak["month"])
+    spike_paragraph = textwrap.fill(
+        spike_text(spike_cohort, prior_cohort, by_cohort.get(spike_cohort), by_cohort.get(prior_cohort)),
+        100,
+    )
     share = 100 * rep["total_spend"] / (rep["total_spend"] + one["total_spend"])
     best_month = m.loc[m["gmv"].idxmax()]
     cat = r["category_performance"].iloc[0]
@@ -193,38 +345,21 @@ They show the method, not real business results.
 The cancellation rate hit **{peak["cancel_rate_pct"]}%** in {peak["month"]}, against a typical
 month of about **{typical}%**.
 
-**It was not one region or one category.** In {peak["month"]} the rate rose in every buyer region,
-every seller region, and every category, to between **{d["peak_cancel_pct"].min()}%** and
-**{d["peak_cancel_pct"].max()}%**, while each of them stayed between {d["other_cancel_pct"].min()}% and
-{d["other_cancel_pct"].max()}% the rest of the year (see `cancellation_drilldown.csv`). The smallest
-groups swing the most, because a few orders move their rate a lot.
+{spread_paragraph}
 When everything moves together, the cause is usually marketplace-wide: a checkout or payment
 problem, a policy or pricing change, or a stock-out across many sellers. That is where I would look next.
 
-## 2. One seller is reliably late, and the next few are not
-Seller **{int(worst["seller_id"])}** ({worst["category"]}, {worst["region"]}) delivers on time
-only **{worst["on_time_pct"]}%** of the time across {int(worst["delivered_orders"])} orders. Even the top of its
-95% confidence interval ({worst_flag["ci_low_pct"]}% to {worst_flag["ci_high_pct"]}%) is under the {target:g}% target, so this is
-not bad luck.
-
-The next lowest sellers ({f.iloc[1]["on_time_pct"]}% to {f.iloc[min(3, len(f) - 1)]["on_time_pct"]}% on time) look worrying in a ranked
-list, but they are not clearly below target: {close} sellers are **too close to call**, because their
-intervals still include {target:g}%. Their low rank may just be chance, and chasing them would mean
-chasing noise. Only {flagged} of {len(f)} sellers is reliably below target (`seller_flags.csv`).
-Recommendation: review seller {int(worst["seller_id"])}'s promised delivery windows, flag its late orders
-before the buyer has to ask, and recheck the "too close to call" sellers once they have more orders.
+## 2. {seller_heading}
+{seller_paragraphs}
 
 ## 3. Repeat buyers carry the revenue
 Repeat buyers are {int(rep["buyers"])} of {int(rep["buyers"] + one["buyers"])} buyers but account for
 **{share:.0f}%** of spend (average ${rep["avg_spend"]:,.0f} against ${one["avg_spend"]:,.0f} for one-time buyers).
 Recommendation: put effort into getting a second order from new buyers.
 
-## 4. Most new buyers do not come back the next month
-Across cohorts of at least {MIN_COHORT} buyers, **{ret1:.0f}%** of new buyers placed another order the
-month after their first one (cohort range {ret1_lo}% to {ret1_hi}%, see `cohort_retention.csv`).
-The August cohort, which started during the cancellation spike, came back at **{aug1}%**. That is
-below average, but July's cohort ({jul1}%) was lower without any spike, so this data cannot show that the
-spike drove new buyers away. Together with finding 3, the biggest lever is the second order.
+## 4. {retention_heading}
+{retention_lead}
+{spike_paragraph}
 
 ## 5. Revenue overview
 Best month for GMV was **{best_month["month"]}** (${best_month["gmv"]:,.0f}). The top category by GMV

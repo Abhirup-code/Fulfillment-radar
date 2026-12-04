@@ -1,8 +1,11 @@
 -- name: monthly_kpis
 -- Gross merchandise value (GMV), orders, and average order value (AOV) per month.
--- Cancelled orders are excluded from GMV and AOV.
+-- Cancelled orders are excluded from all three, so the count is named for what it is.
+-- It used to be plain "orders", which collides with the "orders" column in
+-- cancellation_rate_by_month: same name, same month, different number, because that one counts
+-- every order and this one does not. Across the committed year the two differ by 201.
 SELECT substr(order_date, 1, 7) AS month,
-       COUNT(*) AS orders,
+       COUNT(*) AS billable_orders,
        ROUND(SUM(amount), 2) AS gmv,
        ROUND(AVG(amount), 2) AS aov
 FROM orders
@@ -21,12 +24,16 @@ ORDER BY month;
 
 -- name: seller_on_time
 -- On-time = delivered within the promised number of days.
+-- Only status = 'delivered' counts. This used to read status != 'cancelled', which quietly
+-- swept disputed orders into a column named delivered_orders and into the rate built from it.
+-- A disputed order is one where the buyer says something went wrong, so whether it arrived on
+-- time is exactly the thing in question; it is not evidence either way about the seller.
 SELECT o.seller_id, s.category, s.region,
        COUNT(*) AS delivered_orders,
        ROUND(100.0 * SUM(o.actual_days <= o.promised_days) / COUNT(*), 1) AS on_time_pct,
        ROUND(SUM(o.amount), 2) AS gmv
 FROM orders o JOIN sellers s USING (seller_id)
-WHERE o.status != 'cancelled'
+WHERE o.status = 'delivered'
 GROUP BY o.seller_id
 HAVING delivered_orders >= 30
 ORDER BY on_time_pct ASC;

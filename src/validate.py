@@ -6,6 +6,7 @@ list of problems instead of quietly producing wrong numbers.
 
 import pandas as pd
 
+DATE_FORMAT = "%Y-%m-%d"  # both date columns; without it pandas guesses per row and warns
 STATUSES = {"delivered", "cancelled", "disputed"}
 COLUMNS = {
     "sellers": ["seller_id", "category", "region"],
@@ -56,11 +57,24 @@ def check(sellers: pd.DataFrame, buyers: pd.DataFrame, orders: pd.DataFrame) -> 
     )
     bad(~o.buyer_id.isin(buyers.buyer_id), "orders from an unknown buyer")
     bad(~o.seller_id.isin(sellers.seller_id), "orders from an unknown seller")
+    # promised_days had a floor and actual_days had none, so a delivery time of -5 days was
+    # accepted and then counted as comfortably on time, since -5 <= promised.
+    bad(o.actual_days < 0, "orders with a negative delivery time")
 
-    dates = pd.to_datetime(o.order_date, errors="coerce", format="%Y-%m-%d")
+    dates = pd.to_datetime(o.order_date, errors="coerce", format=DATE_FORMAT)
     bad(dates.isna(), "orders with a missing or unreadable date")
+
+    # A signup_date that will not parse became NaT, and every comparison against NaT is False,
+    # so the before-signup check below silently skipped that buyer instead of failing. The bad
+    # column went unreported and took a real check down with it.
+    signup_dates = pd.to_datetime(buyers.signup_date, errors="coerce", format=DATE_FORMAT)
+    bad(signup_dates.isna(), "buyers with a missing or unreadable signup date")
+
     # drop_duplicates: a duplicated buyer is reported above and must not crash this lookup
     first_signup = buyers.drop_duplicates("buyer_id").set_index("buyer_id").signup_date
-    signup = pd.to_datetime(o.buyer_id.map(first_signup), errors="coerce")
+    signup = pd.to_datetime(o.buyer_id.map(first_signup), errors="coerce", format=DATE_FORMAT)
     bad(dates < signup, "orders placed before the buyer signed up")
+    # Nothing stopped a date in the future. One order dated 2099 creates seventy-odd empty
+    # months in the cohort grid and becomes the "latest month" every cohort is measured against.
+    bad(dates > pd.Timestamp.today().normalize(), "orders dated in the future")
     return problems
