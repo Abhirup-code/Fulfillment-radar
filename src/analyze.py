@@ -273,6 +273,39 @@ def retention_text(month_one):
     )
 
 
+def spread_text(drilldown, peak_month):
+    """Finding 1's "was it one group or all of them" paragraph.
+
+    A group with no orders at all in the peak month gets a NULL rate from the query, which is
+    honest: there is nothing to measure. The sentence was not. It said the rate rose in EVERY
+    region and category, then quoted a min and max from pandas, which skips NaN, so a group
+    with no data silently became a group that agreed with the conclusion.
+    """
+    measured = drilldown[drilldown["peak_orders"] > 0]
+    missing = len(drilldown) - len(measured)
+    if measured.empty:
+        return textwrap.fill(
+            f"No group had any orders in {peak_month}, so the spike cannot be broken down "
+            "(see `cancellation_drilldown.csv`).",
+            100,
+        )
+    body = (
+        f"**It was not one region or one category.** In {peak_month} the rate rose across buyer "
+        f"regions, seller regions and categories alike, to between "
+        f"**{measured['peak_cancel_pct'].min()}%** and **{measured['peak_cancel_pct'].max()}%**, while "
+        f"each of them stayed between {measured['other_cancel_pct'].min()}% and "
+        f"{measured['other_cancel_pct'].max()}% the rest of the year (see "
+        "`cancellation_drilldown.csv`). The smallest groups swing the most, because a few orders "
+        "move their rate a lot."
+    )
+    if missing:
+        body += (
+            f" {missing} of the {len(drilldown)} groups had no orders at all in {peak_month} and are "
+            "left out of that range rather than counted as agreeing with it."
+        )
+    return textwrap.fill(body, 100)
+
+
 def findings(r):
     m, c, s = r["monthly_kpis"], r["cancellation_rate_by_month"], r["seller_on_time"]
     d = r["cancellation_drilldown"]
@@ -292,6 +325,7 @@ def findings(r):
     # The comparison is "the cohort that started during the spike, against the one before it".
     # Those were written in as "2025-08" and "2025-07", which is only the same thing for the
     # data that happened to be committed. The spike month is already known here, so read it.
+    spread_paragraph = spread_text(d, peak["month"])
     retention_heading, retention_lead = retention_text(m1)
     by_cohort = m1.set_index("cohort")["retention_pct"]
     spike_cohort, prior_cohort = peak["month"], month_before(peak["month"])
@@ -311,11 +345,7 @@ They show the method, not real business results.
 The cancellation rate hit **{peak["cancel_rate_pct"]}%** in {peak["month"]}, against a typical
 month of about **{typical}%**.
 
-**It was not one region or one category.** In {peak["month"]} the rate rose in every buyer region,
-every seller region, and every category, to between **{d["peak_cancel_pct"].min()}%** and
-**{d["peak_cancel_pct"].max()}%**, while each of them stayed between {d["other_cancel_pct"].min()}% and
-{d["other_cancel_pct"].max()}% the rest of the year (see `cancellation_drilldown.csv`). The smallest
-groups swing the most, because a few orders move their rate a lot.
+{spread_paragraph}
 When everything moves together, the cause is usually marketplace-wide: a checkout or payment
 problem, a policy or pricing change, or a stock-out across many sellers. That is where I would look next.
 

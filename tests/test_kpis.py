@@ -255,3 +255,34 @@ def test_the_two_order_counts_are_named_apart():
     joined = monthly.set_index("month").join(cancels.set_index("month"), how="inner")
     gap = (joined["orders"] - joined["billable_orders"]).sum()
     assert gap == joined["cancelled"].sum() > 0
+
+
+def test_a_group_with_no_orders_in_the_spike_month_is_not_counted_as_agreeing(tmp_path):
+    """The paragraph claimed the rate rose in every region and category, then quoted a min and
+    max from pandas, which skips NaN. A group with no orders at all in the spike month was
+    therefore silently folded into "every"."""
+    from src.analyze import findings
+
+    orders = pd.read_csv(DATA / "orders.csv")
+    sellers = pd.read_csv(DATA / "sellers.csv")
+    detroit = sellers.loc[sellers.region == "Detroit", "seller_id"]
+    quiet = orders.seller_id.isin(detroit) & orders.order_date.str.startswith("2025-08")
+    r = _reports_for(orders[~quiet], tmp_path)
+
+    d = r["cancellation_drilldown"]
+    assert (d["peak_orders"] == 0).sum() == 1
+    assert d["peak_cancel_pct"].isna().sum() == 1
+
+    # textwrap.fill means the sentence can break across lines, so compare on one line
+    text = " ".join(findings(r).split())
+    assert "1 of the 15 groups had no orders at all in 2025-08 and are left out" in text
+    assert "rose in every buyer region" not in text
+
+
+def test_the_usual_report_says_nothing_about_missing_groups():
+    """Every group has orders in the spike month in the committed data, so the caveat stays out."""
+    from src.analyze import findings
+
+    text = " ".join(findings(run_all(build_db())).split())
+    assert "had no orders at all" not in text
+    assert "It was not one region or one category" in text
