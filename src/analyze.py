@@ -48,6 +48,7 @@ def run_all(con):
 
 
 MIN_COHORT = 20  # smaller cohorts swing too much to compare
+SPIKE_RATIO = 2.0  # how many times a typical month the worst one must reach to be called a spike
 ON_TIME_TARGET = 85.0  # the on-time rate a seller is expected to hold, in percent
 
 
@@ -311,11 +312,23 @@ def spread_text(drilldown, peak_month):
     with no data silently became a group that agreed with the conclusion.
     """
     measured = drilldown[drilldown["peak_orders"] > 0]
+    flat = measured[measured["peak_cancel_pct"] <= measured["other_cancel_pct"]]
     missing = len(drilldown) - len(measured)
     if measured.empty:
         return textwrap.fill(
             f"No group had any orders in {peak_month}, so the spike cannot be broken down "
             "(see `cancellation_drilldown.csv`).",
+            100,
+        )
+    if len(flat):
+        top = measured.loc[measured["peak_cancel_pct"].idxmax()]
+        names = ", ".join(f"{g.value} ({g.dimension})" for g in flat.head(5).itertuples())
+        more = f" and {len(flat) - 5} more" if len(flat) > 5 else ""
+        return textwrap.fill(
+            f"**It did not happen everywhere.** In {peak_month} the rate was highest in {top['value']} "
+            f"({top['dimension']}), at **{top['peak_cancel_pct']}%**, and did not rise at all in {names}{more} "
+            "(see `cancellation_drilldown.csv`). Start with the groups that rose and look for what they "
+            "share.",
             100,
         )
     body = (
@@ -332,7 +345,42 @@ def spread_text(drilldown, peak_month):
             f" {missing} of the {len(drilldown)} groups had no orders at all in {peak_month} and are "
             "left out of that range rather than counted as agreeing with it."
         )
-    return textwrap.fill(body, 100)
+    return (
+        textwrap.fill(body, 100)
+        + """
+When everything moves together, the cause is usually marketplace-wide: a checkout or payment
+problem, a policy or pricing change, or a stock-out across many sellers. That is where I would look next."""
+    )
+
+
+def is_spike(peak_rate, typical_rate):
+    """Whether the worst month stands out. Some month is always the worst one, including in a year
+    with no cancellations, so being the maximum is not enough. typical is nan with one month."""
+    return peak_rate > 0 and peak_rate >= SPIKE_RATIO * typical_rate
+
+
+def cancellation_text(drilldown, peak, typical):
+    """Finding 1's heading and body."""
+    if not is_spike(peak["cancel_rate_pct"], typical):
+        if pd.isna(typical):
+            why = "There is only one month of orders, so there is nothing to compare it with."
+        else:
+            why = f"That is not {SPIKE_RATIO:g} times a typical month ({typical}%), so it is not treated as a spike."
+        return (
+            "No month stands out for cancellations",
+            textwrap.fill(
+                f"The highest monthly cancellation rate was **{peak['cancel_rate_pct']}%**, in "
+                f"{peak['month']}. {why}",
+                100,
+            ),
+        )
+    return (
+        f"Cancellations spiked in {peak['month']}",
+        f"""The cancellation rate hit **{peak["cancel_rate_pct"]}%** in {peak["month"]}, against a typical
+month of about **{typical}%**.
+
+{spread_text(drilldown, peak["month"])}""",
+    )
 
 
 def repeat_text(repeat_vs_one_time):
@@ -373,12 +421,14 @@ def findings(r):
     # The comparison is "the cohort that started during the spike, against the one before it".
     # Those were written in as "2025-08" and "2025-07", which is only the same thing for the
     # data that happened to be committed. The spike month is already known here, so read it.
-    spread_paragraph = spread_text(d, peak["month"])
+    spike_heading, spike_body = cancellation_text(d, peak, typical)
     retention_heading, retention_lead = retention_text(m1)
     by_cohort = m1.set_index("cohort")["retention_pct"]
     spike_cohort, prior_cohort = peak["month"], month_before(peak["month"])
+    # No spike, no spike cohort to describe.
+    spike_ret = by_cohort.get(spike_cohort) if is_spike(peak["cancel_rate_pct"], typical) else None
     spike_paragraph = textwrap.fill(
-        spike_text(spike_cohort, prior_cohort, by_cohort.get(spike_cohort), by_cohort.get(prior_cohort)),
+        spike_text(spike_cohort, prior_cohort, spike_ret, by_cohort.get(prior_cohort)),
         100,
     )
     best_month = m.loc[m["gmv"].idxmax()]
@@ -388,13 +438,8 @@ def findings(r):
 These findings come from **synthetic** data with a few patterns built in on purpose.
 They show the method, not real business results.
 
-## 1. Cancellations spiked in {peak["month"]}
-The cancellation rate hit **{peak["cancel_rate_pct"]}%** in {peak["month"]}, against a typical
-month of about **{typical}%**.
-
-{spread_paragraph}
-When everything moves together, the cause is usually marketplace-wide: a checkout or payment
-problem, a policy or pricing change, or a stock-out across many sellers. That is where I would look next.
+## 1. {spike_heading}
+{spike_body}
 
 ## 2. {seller_heading}
 {seller_paragraphs}

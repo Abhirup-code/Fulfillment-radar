@@ -364,3 +364,44 @@ def test_the_seller_it_leads_with_is_one_that_is_flagged():
     flags = seller_flags(on_time)
     assert flags.status.tolist() == ["too close to call", "below target", "meets target"]
     assert "Seller **2**" in seller_text(on_time, flags, 85.0)[1]
+
+
+def test_a_year_without_cancellations_has_no_spike(tmp_path):
+    """Some month is always the maximum. The report said cancellations spiked in it, at 0.0%."""
+    from src.analyze import findings
+
+    orders = pd.read_csv(DATA / "orders.csv")
+    text = findings(_reports_for(orders[orders.status != "cancelled"], tmp_path))
+    assert "## 1. No month stands out for cancellations" in text
+    assert "spiked" not in text
+    assert "during the cancellation spike" not in text
+
+
+def test_a_single_month_cannot_be_a_spike(tmp_path):
+    from src.analyze import findings
+
+    orders = pd.read_csv(DATA / "orders.csv")
+    text = findings(_reports_for(orders[orders.order_date.str.startswith("2025-08")], tmp_path))
+    assert "only one month of orders" in " ".join(text.split())
+    assert "nan" not in text.lower()
+
+
+def test_a_spike_in_one_category_is_not_called_marketplace_wide(tmp_path):
+    """Every August cancellation moved into one category. The report still said it was not one
+    category, with a range of 0.0% to 100.0% beside it."""
+    from src.analyze import findings
+
+    orders = pd.read_csv(DATA / "orders.csv")
+    sellers = pd.read_csv(DATA / "sellers.csv")
+    drinks = orders.seller_id.isin(sellers.loc[sellers.category == "Beverages", "seller_id"])
+    august = orders.order_date.str.startswith("2025-08")
+    orders.loc[august & ~drinks & (orders.status == "cancelled"), ["status", "actual_days"]] = [
+        "delivered",
+        2,
+    ]
+    orders.loc[august & drinks, ["status", "actual_days"]] = ["cancelled", None]
+    text = " ".join(findings(_reports_for(orders, tmp_path)).split())
+    assert "Cancellations spiked in 2025-08" in text
+    assert "highest in Beverages (category), at **100.0%**" in text
+    assert "It was not one region or one category" not in text
+    assert "marketplace-wide" not in text
