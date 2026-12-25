@@ -143,3 +143,34 @@ def test_a_delivery_time_of_zero_days_is_fine():
     sellers, buyers, orders = data()
     orders.loc[orders.index[0], "actual_days"] = 0
     assert not any("negative delivery time" in p for p in check(sellers, buyers, orders))
+
+
+@pytest.mark.parametrize("column", ["quantity", "amount", "promised_days", "actual_days"])
+def test_a_word_in_a_number_column_is_reported_not_raised(column):
+    """pandas reads the whole column as text, and check() died on a TypeError."""
+    s, b, o = data()
+    row = o.index[o.status == "delivered"][0]
+    o[column] = o[column].astype(object)
+    o.loc[row, column] = "twelve"
+    assert f"1 orders with a {column} that is not a number" in check(s, b, o)
+
+
+def test_numbers_that_arrive_as_text_are_still_checked():
+    s, b, o = data()
+    o["amount"] = o["amount"].astype(str)
+    assert check(s, b, o) == []
+    o.loc[0, "amount"] = "-5"
+    assert any("zero, negative, or missing" in p for p in check(s, b, o))
+
+
+def test_an_infinite_amount_is_reported():
+    s, b, o = data()
+    o.loc[0, "amount"] = float("inf")
+    assert "1 orders with an infinite amount" in check(s, b, o)
+
+
+def test_checking_does_not_change_the_data():
+    s, b, o = data()
+    before = o.copy()
+    check(s, b, o)
+    assert o.equals(before)

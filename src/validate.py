@@ -4,6 +4,7 @@ A dashboard built on bad rows is worse than no dashboard, so the analysis stops 
 list of problems instead of quietly producing wrong numbers.
 """
 
+import numpy as np
 import pandas as pd
 
 DATE_FORMAT = "%Y-%m-%d"  # both date columns; without it pandas guesses per row and warns
@@ -41,7 +42,16 @@ def check(sellers: pd.DataFrame, buyers: pd.DataFrame, orders: pd.DataFrame) -> 
         if n:
             problems.append(f"{n} {what}")
 
-    o = orders
+    # A CSV column with one stray word in it is read as text, and comparing text with a number
+    # raises. That took the whole check down with a TypeError, on exactly the kind of file it is
+    # here to describe. Unreadable values are reported on their own and then treated as missing.
+    o = orders.copy()
+    for col in ("quantity", "amount", "promised_days", "actual_days"):
+        numbers = pd.to_numeric(o[col], errors="coerce").astype(float)
+        bad(numbers.isna() & o[col].notna(), f"orders with a {col} that is not a number")
+        # Infinity is above zero, so it passed as an amount and made every total infinite.
+        bad(np.isinf(numbers), f"orders with an infinite {col}")
+        o[col] = numbers
     bad(o.order_id.duplicated(), "duplicate order ids")
     bad(sellers.seller_id.duplicated(), "duplicate seller ids")
     bad(buyers.buyer_id.duplicated(), "duplicate buyer ids")
