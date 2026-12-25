@@ -316,3 +316,51 @@ def test_the_revenue_heading_follows_the_share():
         }
     )
     assert repeat_text(table)[0] == "One-time buyers carry the revenue"
+
+
+def _seller_section(orders, tmp_path):
+    from src.analyze import findings
+
+    r = _reports_for(orders, tmp_path)
+    text = findings(r).split("## 2. ")[1].split("## 3.")[0]
+    return r["seller_flags"], " ".join(text.split())
+
+
+def test_no_seller_is_called_late_when_none_is(tmp_path):
+    """With seller 7 on time, the report picked the next lowest, quoted an interval that reached
+    91.9%, and said all of it was under 85%."""
+    orders = pd.read_csv(DATA / "orders.csv")
+    fixed = (orders.seller_id == 7) & orders.actual_days.notna()
+    orders.loc[fixed, "actual_days"] = orders.promised_days
+    flags, text = _seller_section(orders, tmp_path)
+    assert not (flags.status == "below target").any()
+    assert text.startswith("No seller is reliably late")
+    assert "not bad luck" not in text
+
+
+def test_several_late_sellers_are_not_reported_as_one(tmp_path):
+    orders = pd.read_csv(DATA / "orders.csv")
+    late = orders.seller_id.isin([3, 7]) & (orders.status == "delivered") & (orders.order_id % 2 == 0)
+    orders.loc[late, "actual_days"] = 9
+    flags, text = _seller_section(orders, tmp_path)
+    assert set(flags.loc[flags.status == "below target", "seller_id"]) == {3, 7}
+    assert text.startswith("2 sellers are reliably late")
+    assert "the others are 3 " in text
+
+
+def test_the_seller_it_leads_with_is_one_that_is_flagged():
+    """The lowest rate can belong to a seller with too few orders to be sure about."""
+    from src.analyze import seller_flags, seller_text
+
+    on_time = pd.DataFrame(
+        {
+            "seller_id": [1, 2, 3],
+            "category": ["Meat", "Dairy", "Bakery"],
+            "region": ["Chicago"] * 3,
+            "delivered_orders": [30, 400, 400],
+            "on_time_pct": [73.3, 75.0, 95.0],
+        }
+    )
+    flags = seller_flags(on_time)
+    assert flags.status.tolist() == ["too close to call", "below target", "meets target"]
+    assert "Seller **2**" in seller_text(on_time, flags, 85.0)[1]

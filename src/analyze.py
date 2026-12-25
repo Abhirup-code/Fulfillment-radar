@@ -211,9 +211,23 @@ def seller_text(on_time, flags, target):
                 100,
             ),
         )
-    worst, worst_flag = on_time.iloc[0], flags.iloc[0]
-    flagged = int((flags["status"] == "below target").sum())
+    late = flags["status"] == "below target"
+    flagged = int(late.sum())
     close = int((flags["status"] == "too close to call").sum())
+    if flagged == 0:
+        return (
+            "No seller is reliably late",
+            textwrap.fill(
+                f"The lowest on-time rate is {flags['on_time_pct'].iloc[0]}%, and no seller's 95% confidence "
+                f"interval sits wholly under the {target:g}% target. {close} of {len(flags)} are too close "
+                "to call (`seller_flags.csv`), so recheck them once they have more orders.",
+                100,
+            ),
+        )
+    # The lowest rate is not always a reliable one: a seller with few orders can sit at the bottom
+    # of the ranking and still be too close to call. Lead with the lowest that is flagged.
+    at = late.to_numpy().argmax()
+    worst, worst_flag = on_time.iloc[at], flags.iloc[at]
     lead = textwrap.fill(
         f"Seller **{int(worst['seller_id'])}** ({worst['category']}, {worst['region']}) delivers on time "
         f"only **{worst['on_time_pct']}%** of the time across {int(worst['delivered_orders'])} orders. "
@@ -229,15 +243,30 @@ def seller_text(on_time, flags, target):
             "promised delivery windows and flag its late orders before the buyer has to ask."
         )
     else:
-        runners = flags.iloc[1 : min(4, len(flags))]["on_time_pct"]
-        were = "is" if flagged == 1 else "are"
+        if flagged > 1:
+            others = ", ".join(str(int(i)) for i in flags.loc[late, "seller_id"].iloc[1:6])
+            more = f" and {flagged - 6} more" if flagged > 6 else ""
+            return (
+                f"{flagged} sellers are reliably late",
+                lead
+                + "\n\n"
+                + textwrap.fill(
+                    f"{flagged} of {len(flags)} sellers are reliably below target: the others are "
+                    f"{others}{more} (`seller_flags.csv`). {close} more are **too close to call**, because "
+                    f"their intervals still include {target:g}%. Recommendation: with this many, look for "
+                    "something the late sellers share, such as a region or a promised delivery window, "
+                    "before reviewing them one at a time.",
+                    100,
+                ),
+            )
+        runners = flags[~late].head(3)["on_time_pct"]
         heading = "One seller is reliably late, and the next few are not"
         rest = (
             f"The next lowest sellers ({runners.min()}% to {runners.max()}% on time) look worrying in a "
             f"ranked list, but they are not clearly below target: {close} sellers are **too close to "
             f"call**, because their intervals still include {target:g}%. Their low rank may just be "
             f"chance, and chasing them would mean chasing noise. Only {flagged} of {len(flags)} sellers "
-            f"{were} reliably below target (`seller_flags.csv`). Recommendation: review seller "
+            f"is reliably below target (`seller_flags.csv`). Recommendation: review seller "
             f"{int(worst['seller_id'])}'s promised delivery windows, flag its late orders before the "
             'buyer has to ask, and recheck the "too close to call" sellers once they have more orders.'
         )
