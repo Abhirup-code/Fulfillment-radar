@@ -286,3 +286,33 @@ def test_the_usual_report_says_nothing_about_missing_groups():
     text = " ".join(findings(run_all(build_db())).split())
     assert "had no orders at all" not in text
     assert "It was not one region or one category" in text
+
+
+@pytest.mark.parametrize("kind", ["one-time", "repeat"])
+def test_findings_survives_a_dataset_with_only_one_kind_of_buyer(tmp_path, kind):
+    """The query groups by segment, so an empty segment has no row, and .loc raised KeyError."""
+    from src.analyze import findings
+
+    orders = pd.read_csv(DATA / "orders.csv")
+    if kind == "one-time":
+        orders = orders.drop_duplicates("buyer_id")
+    else:
+        billable = orders[orders.status != "cancelled"].groupby("buyer_id").size()
+        orders = orders[orders.buyer_id.isin(billable[billable >= 2].index)]
+    r = _reports_for(orders, tmp_path)
+    assert r["repeat_vs_one_time"]["segment"].tolist() == [kind]
+    assert f"## 3. Every buyer is a {kind} buyer" in findings(r)
+
+
+def test_the_revenue_heading_follows_the_share():
+    from src.analyze import repeat_text
+
+    table = pd.DataFrame(
+        {
+            "segment": ["one-time", "repeat"],
+            "buyers": [90, 10],
+            "avg_spend": [100.0, 200.0],
+            "total_spend": [9000.0, 2000.0],
+        }
+    )
+    assert repeat_text(table)[0] == "One-time buyers carry the revenue"

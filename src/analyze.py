@@ -306,6 +306,26 @@ def spread_text(drilldown, peak_month):
     return textwrap.fill(body, 100)
 
 
+def repeat_text(repeat_vs_one_time):
+    """Finding 3's heading and body. A segment with no buyers has no row in the query at all."""
+    rv = repeat_vs_one_time.set_index("segment")
+    if len(rv) < 2:
+        kind = rv.index[0]
+        return (
+            f"Every buyer is a {kind} buyer",
+            f"All {int(rv['buyers'].iloc[0])} buyers are {kind} buyers, so there is nothing to compare them with.",
+        )
+    rep, one = rv.loc["repeat"], rv.loc["one-time"]
+    share = 100 * rep["total_spend"] / (rep["total_spend"] + one["total_spend"])
+    heading = "Repeat buyers carry the revenue" if share > 50 else "One-time buyers carry the revenue"
+    return (
+        heading,
+        f"""Repeat buyers are {int(rep["buyers"])} of {int(rep["buyers"] + one["buyers"])} buyers but account for
+**{share:.0f}%** of spend (average ${rep["avg_spend"]:,.0f} against ${one["avg_spend"]:,.0f} for one-time buyers).
+Recommendation: put effort into getting a second order from new buyers.""",
+    )
+
+
 def findings(r):
     m, c, s = r["monthly_kpis"], r["cancellation_rate_by_month"], r["seller_on_time"]
     d = r["cancellation_drilldown"]
@@ -316,10 +336,9 @@ def findings(r):
     # least two rows, so findings() died on an IndexError instead of saying there was nothing
     # to report.
     seller_heading, seller_paragraphs = seller_text(s, f, target)
-    rv = r["repeat_vs_one_time"].set_index("segment")
+    repeat_heading, repeat_body = repeat_text(r["repeat_vs_one_time"])
     peak = c.loc[c["cancel_rate_pct"].idxmax()]
     typical = c.loc[c["month"] != peak["month"], "cancel_rate_pct"].median()
-    rep, one = rv.loc["repeat"], rv.loc["one-time"]
     cr = r["cohort_retention"]
     m1 = cr[(cr.months_after == 1) & (cr.cohort_buyers >= MIN_COHORT)]
     # The comparison is "the cohort that started during the spike, against the one before it".
@@ -333,7 +352,6 @@ def findings(r):
         spike_text(spike_cohort, prior_cohort, by_cohort.get(spike_cohort), by_cohort.get(prior_cohort)),
         100,
     )
-    share = 100 * rep["total_spend"] / (rep["total_spend"] + one["total_spend"])
     best_month = m.loc[m["gmv"].idxmax()]
     cat = r["category_performance"].iloc[0]
     return f"""# Findings
@@ -352,10 +370,8 @@ problem, a policy or pricing change, or a stock-out across many sellers. That is
 ## 2. {seller_heading}
 {seller_paragraphs}
 
-## 3. Repeat buyers carry the revenue
-Repeat buyers are {int(rep["buyers"])} of {int(rep["buyers"] + one["buyers"])} buyers but account for
-**{share:.0f}%** of spend (average ${rep["avg_spend"]:,.0f} against ${one["avg_spend"]:,.0f} for one-time buyers).
-Recommendation: put effort into getting a second order from new buyers.
+## 3. {repeat_heading}
+{repeat_body}
 
 ## 4. {retention_heading}
 {retention_lead}
