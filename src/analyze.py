@@ -176,7 +176,7 @@ def month_before(month):
     return f"{year - 1:04d}-12" if m == 1 else f"{year:04d}-{m - 1:02d}"
 
 
-def spike_text(spike_cohort, prior_cohort, spike_ret, prior_ret):
+def spike_text(spike_cohort, prior_cohort, spike_ret, prior_ret, average):
     """Finding 4's middle sentences, which only hold when the cohorts they name exist."""
     tail = "Together with finding 3, the biggest lever is the second order."
     if spike_ret is None:
@@ -185,6 +185,11 @@ def spike_text(spike_cohort, prior_cohort, spike_ret, prior_ret):
         f"The {spike_cohort} cohort, which started during the cancellation spike, came back at "
         f"**{spike_ret}%**."
     )
+    if spike_ret >= average:
+        return (
+            f"{opening} That is no lower than the {average:.0f}% average, so there is no sign here that the "
+            f"spike drove new buyers away. {tail}"
+        )
     if prior_ret is None:
         return (
             f"{opening} There is no {prior_cohort} cohort of comparable size to set against it, so this "
@@ -274,6 +279,12 @@ def seller_text(on_time, flags, target):
     return heading, lead + "\n\n" + textwrap.fill(rest, 100)
 
 
+def month_one_rate(month_one):
+    """Share of new buyers who ordered again the next month, across every cohort given."""
+    buyers = int(month_one["cohort_buyers"].sum())
+    return 100 * int(month_one["active_buyers"].sum()) / buyers if buyers else float("nan")
+
+
 def retention_text(month_one):
     """Finding 4's heading and opening line, for however many cohorts are big enough to use.
 
@@ -290,7 +301,7 @@ def retention_text(month_one):
                 100,
             ),
         )
-    rate = 100 * int(month_one["active_buyers"].sum()) / buyers
+    rate = month_one_rate(month_one)
     return (
         "Most new buyers do not come back the next month",
         textwrap.fill(
@@ -428,7 +439,7 @@ def findings(r):
     # No spike, no spike cohort to describe.
     spike_ret = by_cohort.get(spike_cohort) if is_spike(peak["cancel_rate_pct"], typical) else None
     spike_paragraph = textwrap.fill(
-        spike_text(spike_cohort, prior_cohort, spike_ret, by_cohort.get(prior_cohort)),
+        spike_text(spike_cohort, prior_cohort, spike_ret, by_cohort.get(prior_cohort), month_one_rate(m1)),
         100,
     )
     best_month = m.loc[m["gmv"].idxmax()]

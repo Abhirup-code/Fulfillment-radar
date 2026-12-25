@@ -405,3 +405,19 @@ def test_a_spike_in_one_category_is_not_called_marketplace_wide(tmp_path):
     assert "highest in Beverages (category), at **100.0%**" in text
     assert "It was not one region or one category" not in text
     assert "marketplace-wide" not in text
+
+
+def test_a_spike_cohort_above_average_is_not_called_below_average():
+    """ "That is below average" was part of the sentence, not something anyone had checked."""
+    from src.analyze import spike_text
+
+    text = spike_text("2025-08", "2025-07", 60.0, 40.0, average=42.0)
+    assert "below average" not in text
+    assert "no lower than the 42% average" in text
+
+
+@pytest.mark.parametrize("prior", [28.8, 50.0])
+def test_a_spike_cohort_below_average_still_is(prior):
+    from src.analyze import spike_text
+
+    assert "That is below average" in spike_text("2025-08", "2025-07", 34.2, prior, average=42.0)
